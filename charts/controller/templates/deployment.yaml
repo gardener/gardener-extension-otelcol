@@ -18,7 +18,7 @@ spec:
         {{- if .Values.extension.metrics.enable_scraping }}
         prometheus.io/name: {{ .Release.Name }}
         prometheus.io/scrape: "true"
-        prometheus.io/port: {{ .Values.extension.metrics.bind_address | trimPrefix ":" | quote }}
+        prometheus.io/port: {{ tpl .Values.extension.metrics.bind_address . | trimPrefix ":" | quote }}
         {{- end }}
         {{- with .Values.podAnnotations }}
           {{- toYaml . | nindent 8 }}
@@ -46,9 +46,9 @@ spec:
             - extension
             - controller
             - --extension-name={{ .Values.extension.name }}
-            - --metrics-bind-address={{ .Values.extension.metrics.bind_address }}
+            - --metrics-bind-address={{ tpl .Values.extension.metrics.bind_address . }}
             - --pprof-bind-address={{ .Values.extension.pprof.bind_address }}
-            - --health-probe-bind-address={{ .Values.extension.health.bind_address }}
+            - --health-probe-bind-address={{ tpl .Values.extension.health.bind_address . }}
             - --heartbeat-renew-interval={{ .Values.extension.heartbeat.renew_interval }}
             - --heartbeat-namespace={{ .Release.Namespace }}
             - --leader-election={{ .Values.extension.leader_election.enabled }}
@@ -102,14 +102,14 @@ spec:
           ports:
             {{- if .Values.extension.metrics.enable_scraping }}
             - name: metrics
-              containerPort: {{ .Values.extension.metrics.bind_address | trimPrefix ":" }}
+              containerPort: {{ tpl .Values.extension.metrics.bind_address . | trimPrefix ":" }}
               protocol: TCP
             {{- end }}
           livenessProbe:
             failureThreshold: 3
             httpGet:
               path: /healthz
-              port: {{ .Values.extension.health.bind_address | trimPrefix ":" }}
+              port: {{ tpl .Values.extension.health.bind_address . | trimPrefix ":" }}
               scheme: HTTP
             initialDelaySeconds: 5
             successThreshold: 1
@@ -118,7 +118,7 @@ spec:
             failureThreshold: 3
             httpGet:
               path: /readyz
-              port: {{ .Values.extension.health.bind_address | trimPrefix ":" }}
+              port: {{ tpl .Values.extension.health.bind_address . | trimPrefix ":" }}
               scheme: HTTP
             initialDelaySeconds: 5
             successThreshold: 1

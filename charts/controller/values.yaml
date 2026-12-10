@@ -37,10 +37,10 @@ extension:
     enable_scraping: true
     # Metrics server will bind to this address. Set this value to 0 in order to
     # disable metrics server.
-    bind_address: ":8080"
+    bind_address: ":{{ index .Values.usablePorts 0 }}"
   # Health settings
   health:
-    bind_address: ":8081"
+    bind_address: ":{{ index .Values.usablePorts 2 }}"
   # pprof settings. Set this to 0 in order to disable pprof.
   pprof:
     bind_address: ":9090"
@@ -298,3 +298,8 @@ fluentbit:
     httpListen: "0.0.0.0"
     # Set TCP Port for the HTTP Server.
     httpPort: 2020
+
+usablePorts:
+- 8080  # metrics
+- 10250 # webhook server
+- 8081  # healthcheck
