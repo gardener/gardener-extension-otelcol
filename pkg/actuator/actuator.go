@@ -1018,14 +1018,10 @@ func (a *Actuator) getTargetAllocator(
 				ScrapeInterval: &metav1.Duration{
 					Duration: 30 * time.Second,
 				},
-				ScrapeConfigSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{
-						"observability.gardener.cloud/externalizable": "true",
-					},
-				},
-				ProbeSelector:      nil,
-				PodMonitorSelector: nil,
-				DenyNamespaces:     nil,
+				ScrapeConfigSelector: nil,
+				ProbeSelector:        nil,
+				PodMonitorSelector:   nil,
+				DenyNamespaces:       nil,
 				ServiceMonitorSelector: &metav1.LabelSelector{
 					MatchLabels: map[string]string{
 						"prometheus": labelValuePrometheusShoot,
