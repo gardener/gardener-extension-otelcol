@@ -35,6 +35,7 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor"
 	otelv1alpha1 "github.com/open-telemetry/opentelemetry-operator/apis/v1alpha1"
 	otelv1beta1 "github.com/open-telemetry/opentelemetry-operator/apis/v1beta1"
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/processor/batchprocessor"
 	"go.opentelemetry.io/collector/processor/memorylimiterprocessor"
@@ -44,6 +45,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/component-base/featuregate"
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -191,9 +193,25 @@ const (
 	// Target Allocator workload.
 	labelValueTargetAllocator = "opentelemetry-targetallocator"
 
+	// labelKeyPrometheus is the label key used on ServiceMonitors to mark them
+	// for discovery by the Target Allocator.
+	labelKeyPrometheus = "prometheus"
 	// labelValuePrometheusShoot is the value used for the `prometheus` label on
 	// service monitors that should be scraped in the shoot.
 	labelValuePrometheusShoot = "shoot"
+	// labelValuePrometheusShootExt is the value used for the `prometheus` label
+	// on service monitors that are managed by this extension.
+	labelValuePrometheusShootExt = "shoot-ext"
+
+	// shootPrometheusServiceName is the name of the shoot Prometheus Service in
+	// the shoot control-plane namespace that the collector scrapes.
+	shootPrometheusServiceName = "prometheus-shoot"
+	// shootPrometheusScrapePort is the container target port of the shoot
+	// Prometheus.
+	shootPrometheusScrapePort int32 = 9090
+	// shootPrometheusServiceMonitorName is the name of the service monitor that
+	// makes the Target Allocator hand the shoot Prometheus to the collector.
+	shootPrometheusServiceMonitorName = baseResourceName + "-prometheus-shoot"
 
 	// otelCollectorEventsRoleName is the name of the Role and RoleBinding
 	// resource for the Collector to work with events.
@@ -629,6 +647,7 @@ func (a *Actuator) Reconcile(
 		a.getTargetAllocatorServiceAccount(ex.Namespace),
 		a.getTargetAllocatorRole(ex.Namespace),
 		a.getTargetAllocatorRoleBinding(ex.Namespace),
+		a.getShootPrometheusServiceMonitor(ex.Namespace),
 		a.getTargetAllocator(
 			ex.Namespace,
 			caBundleSecret,
@@ -828,7 +847,7 @@ func (a *Actuator) getCommonLabels() map[string]string {
 // getNetworkLabels returns the set of labels related to Gardener Network
 // Policies.
 func (a *Actuator) getNetworkLabels() map[string]string {
-	// The `networking.resources.gardener.cloud/to-all-scrape-targets' label
+	// `networking.resources.gardener.cloud/to-all-scrape-targets'
 	toAllScrapeTargetsLabel := fmt.Sprintf(
 		"%sto-%s",
 		resourcesv1alpha1.NetworkPolicyLabelKeyPrefix,
@@ -841,13 +860,22 @@ func (a *Actuator) getNetworkLabels() map[string]string {
 		targetAllocatorServiceName,
 		targetAllocatorServiceHTTPSPort,
 	)
+
+	// `networking.resources.gardener.cloud/to-prometheus-shoot-tcp-9090'
+	shootPrometheusNetworkLabel := fmt.Sprintf(
+		"%sto-%s-tcp-%d",
+		resourcesv1alpha1.NetworkPolicyLabelKeyPrefix,
+		shootPrometheusServiceName,
+		shootPrometheusScrapePort,
+	)
 	items := map[string]string{
 		v1beta1constants.LabelNetworkPolicyToDNS:              v1beta1constants.LabelNetworkPolicyAllowed,
 		v1beta1constants.LabelNetworkPolicyToRuntimeAPIServer: v1beta1constants.LabelNetworkPolicyAllowed,
 		v1beta1constants.LabelNetworkPolicyToPrivateNetworks:  v1beta1constants.LabelNetworkPolicyAllowed,
 		v1beta1constants.LabelNetworkPolicyToPublicNetworks:   v1beta1constants.LabelNetworkPolicyAllowed,
-		taNetworkLabel:          v1beta1constants.LabelNetworkPolicyAllowed,
-		toAllScrapeTargetsLabel: v1beta1constants.LabelNetworkPolicyAllowed,
+		taNetworkLabel:              v1beta1constants.LabelNetworkPolicyAllowed,
+		toAllScrapeTargetsLabel:     v1beta1constants.LabelNetworkPolicyAllowed,
+		shootPrometheusNetworkLabel: v1beta1constants.LabelNetworkPolicyAllowed,
 	}
 
 	return items
@@ -882,6 +910,47 @@ func (a *Actuator) getTargetAllocatorAnnotations() map[string]string {
 			`[{"protocol":"TCP","port":%d}]`,
 			targetAllocatorHTTPSPort,
 		),
+	}
+}
+
+// getShootPrometheusServiceMonitor returns the [monitoringv1.ServiceMonitor]
+// that makes the Target Allocator discover the shoot Prometheus and hand it to
+// the collector as a scrape target.
+//
+// The ServiceMonitor carries the `prometheus: shoot-ext` label to ensure that
+// it is discovered and scraped only by the Target Allocator of this extension,
+// preventing the Shoot Prometheus from scraping it and causing duplicate metrics.
+func (a *Actuator) getShootPrometheusServiceMonitor(
+	namespace string,
+) *monitoringv1.ServiceMonitor {
+	return &monitoringv1.ServiceMonitor{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      shootPrometheusServiceMonitorName,
+			Namespace: namespace,
+			Labels: utils.MergeStringMaps(
+				a.getCommonLabels(),
+				map[string]string{
+					labelKeyPrometheus: labelValuePrometheusShootExt,
+				},
+			),
+		},
+		Spec: monitoringv1.ServiceMonitorSpec{
+			Selector: metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					"app":  "prometheus",
+					"role": "monitoring",
+					"name": labelValuePrometheusShoot,
+				},
+			},
+			Endpoints: []monitoringv1.Endpoint{
+				{
+					TargetPort: new(intstr.FromInt32(shootPrometheusScrapePort)),
+					Path:       "/metrics",
+					Scheme:     new(monitoringv1.SchemeHTTP),
+					Interval:   monitoringv1.Duration("30s"),
+				},
+			},
+		},
 	}
 }
 
@@ -1023,8 +1092,17 @@ func (a *Actuator) getTargetAllocator(
 				PodMonitorSelector:   nil,
 				DenyNamespaces:       nil,
 				ServiceMonitorSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{
-						"prometheus": labelValuePrometheusShoot,
+					MatchExpressions: []metav1.LabelSelectorRequirement{
+						{
+							Key:      labelKeyPrometheus,
+							Operator: metav1.LabelSelectorOpIn,
+							Values: []string{
+								// Scraped by Shoot Prometheus and the Target Allocator.
+								labelValuePrometheusShoot,
+								// Scraped only by the Target Allocator.
+								labelValuePrometheusShootExt,
+							},
+						},
 					},
 				},
 			},
