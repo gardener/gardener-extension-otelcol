@@ -45,7 +45,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/component-base/featuregate"
 	"k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -206,8 +205,11 @@ const (
 	// shootPrometheusServiceName is the name of the shoot Prometheus Service in
 	// the shoot control-plane namespace that the collector scrapes.
 	shootPrometheusServiceName = "prometheus-shoot"
+	// shootPrometheusServicePortName is the name of the shoot Prometheus Service
+	// port that the ServiceMonitor endpoint refers to.
+	shootPrometheusServicePortName = "web"
 	// shootPrometheusScrapePort is the container target port of the shoot
-	// Prometheus.
+	// Prometheus, used for the network policy allowing the collector to reach it.
 	shootPrometheusScrapePort int32 = 9090
 	// shootPrometheusServiceMonitorName is the name of the service monitor that
 	// makes the Target Allocator hand the shoot Prometheus to the collector.
@@ -944,10 +946,10 @@ func (a *Actuator) getShootPrometheusServiceMonitor(
 			},
 			Endpoints: []monitoringv1.Endpoint{
 				{
-					TargetPort: new(intstr.FromInt32(shootPrometheusScrapePort)),
-					Path:       "/metrics",
-					Scheme:     new(monitoringv1.SchemeHTTP),
-					Interval:   monitoringv1.Duration("30s"),
+					Port:     shootPrometheusServicePortName,
+					Path:     "/metrics",
+					Scheme:   new(monitoringv1.SchemeHTTP),
+					Interval: monitoringv1.Duration("30s"),
 				},
 			},
 		},

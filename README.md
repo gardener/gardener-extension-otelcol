@@ -616,12 +616,13 @@ The Target Allocator deployed by the extension is configured to discover
 `ServiceMonitor` resources with the following labels:
 
 - `prometheus=shoot`
+- `prometheus=shoot-ext`
 
 Confirm that `ServiceMonitors` with these labels exist in the shoot
 control-plane namespace, e.g.
 
 ``` shell
-kubectl --namespace shoot--local--local get servicemonitors -l prometheus=shoot
+kubectl --namespace shoot--local--local get servicemonitors -l 'prometheus in (shoot,shoot-ext)'
 ```
 
 ## Check the configuration of the Collector and Target Allocator
